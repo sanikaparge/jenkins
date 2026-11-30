@@ -1,14 +1,58 @@
 //jenkins server
 
 provider "aws" {
-  region = "ap-south-1"
+  region = "ap-northeast-1"
 }
 
 resource "aws_instance" "my_ec2" {
   ami                    = "ami-0f58b397bc5c1f2e2"
-  instance_type           = "c7i.large"
+  instance_type          = "c7i.large"
   key_name               = "sanikap"
   vpc_security_group_ids = ["sg-0dd4a900da5f1060a"]
+
+  user_data = <<-EOF
+    #!/bin/bash
+    set -eux
+
+    # Update packages
+    apt update -y
+
+    # Install Java 21
+    apt install -y fontconfig openjdk-21-jre wget
+
+    # Verify Java
+    java -version
+
+    # Add Jenkins repository key
+    wget -O /etc/apt/keyrings/jenkins-keyring.asc \
+      https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+
+    # Add Jenkins repository
+    echo "deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/" \
+      > /etc/apt/sources.list.d/jenkins.list
+
+    # Update repository
+    apt update -y
+
+    # Install Jenkins
+    apt install -y jenkins
+
+    # Configure Jenkins port 8081
+    mkdir -p /etc/systemd/system/jenkins.service.d
+
+    cat > /etc/systemd/system/jenkins.service.d/override.conf <<'JENKINS'
+    [Service]
+    Environment="JENKINS_PORT=8081"
+    JENKINS
+
+    # Reload systemd
+    systemctl daemon-reload
+
+    # Enable and start Jenkins
+    systemctl enable jenkins
+    systemctl restart jenkins
+
+  EOF
 
   tags = {
     Name = "Jenkins-Automated-EC2"
