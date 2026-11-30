@@ -61,9 +61,7 @@ resource "aws_instance" "my_ec2" {
 
 //cluster creation 
 
-provider "aws" {
-  region = "ap-northeast-1"
-}
+
 
 locals {
   cluster_name = "cluster1"
