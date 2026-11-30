@@ -131,23 +131,84 @@ data "aws_ssm_parameter" "ubuntu_eks_ami" {
 }
 
 ########################
-# Launch template
+# Launch Template
 ########################
+
 resource "aws_launch_template" "ubuntu_nodes" {
+
   name_prefix   = "eks-ubuntu-"
   image_id      = data.aws_ssm_parameter.ubuntu_eks_ami.value
   instance_type = "c7i-flex.large"
 
-  # Custom AMI => you must supply the bootstrap yourself
   user_data = base64encode(<<-EOF
     #!/bin/bash
-    set -ex
+
+    # Install Terraform
+    wget -O - https://apt.releases.hashicorp.com/gpg | \
+    gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(grep -oP '(?<=UBUNTU_CODENAME=).*' /etc/os-release || lsb_release -cs) main" | \
+    tee /etc/apt/sources.list.d/hashicorp.list
+
+    # Install Docker
+    apt-get update -y
+    apt-get install -y ca-certificates curl
+
+    install -m 0755 -d /etc/apt/keyrings
+
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+    -o /etc/apt/keyrings/docker.asc
+
+    chmod a+r /etc/apt/keyrings/docker.asc
+
+    tee /etc/apt/sources.list.d/docker.sources <<DOCKER
+    Types: deb
+    URIs: https://download.docker.com/linux/ubuntu
+    Suites: $(. /etc/os-release && echo "$${UBUNTU_CODENAME:-$${VERSION_CODENAME}}")
+    Components: stable
+    Architectures: $(dpkg --print-architecture)
+    Signed-By: /etc/apt/keyrings/docker.asc
+    DOCKER
+
+    # Install AWS CLI
+    apt-get update -y
+    apt-get install -y awscli
+
+    # Install kubectl
+    curl -LO https://dl.k8s.io/release/v1.35.0/bin/linux/amd64/kubectl
+    install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+
+    # Install MySQL
+    apt-get install -y mysql-server
+
+    # Install Terraform and Docker packages
+    apt-get update -y
+
+    apt-get install -y terraform
+
+    apt-get install -y \
+    docker-ce \
+    docker-ce-cli \
+    containerd.io \
+    docker-buildx-plugin \
+    docker-compose-plugin
+
+    # Start Docker
+    systemctl enable docker
+    systemctl start docker
+
+    # Start MySQL
+    systemctl enable mysql
+    systemctl start mysql
+
+    # Bootstrap EKS
     /etc/eks/bootstrap.sh ${aws_eks_cluster.cluster1.name}
   EOF
   )
 
   block_device_mappings {
-    device_name = "/dev/sda1" # Ubuntu root device
+    device_name = "/dev/sda1"
+
     ebs {
       volume_size           = 30
       volume_type           = "gp3"
@@ -158,11 +219,12 @@ resource "aws_launch_template" "ubuntu_nodes" {
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 2 # needed so pods can reach IMDS
+    http_put_response_hop_limit = 2
   }
 
   tag_specifications {
     resource_type = "instance"
+
     tags = {
       Name = "eks-ubuntu-worker"
     }
@@ -170,16 +232,16 @@ resource "aws_launch_template" "ubuntu_nodes" {
 }
 
 ########################
-# Managed node group (Ubuntu)
+# Worker Node Group
 ########################
+
 resource "aws_eks_node_group" "worker_nodes" {
+
   cluster_name    = aws_eks_cluster.cluster1.name
   node_group_name = "worker-nodes-ubuntu"
   node_role_arn   = aws_iam_role.worker_nodes.arn
   subnet_ids      = data.aws_subnets.default.ids
 
-  # Do NOT set ami_type / instance_types / disk_size here;
-  # they come from the launch template.
   launch_template {
     id      = aws_launch_template.ubuntu_nodes.id
     version = aws_launch_template.ubuntu_nodes.latest_version
@@ -201,6 +263,5 @@ resource "aws_eks_node_group" "worker_nodes" {
     aws_iam_role_policy_attachment.worker_AmazonEC2ContainerRegistryReadOnly
   ]
 }
-
 output "update_kubeconfig" {
   value = "aws eks update-kubeconfig --region ap-northeast-1 --name ${aws_eks_cluster.cluster1.name}"
