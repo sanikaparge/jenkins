@@ -5,7 +5,7 @@ provider "aws" {
 }
 
 resource "aws_instance" "my_ec2" {
-  ami                    = "ami-0f58b397bc5c1f2e2"
+  ami                    = "ami-0f74546daf2b007ac"
   instance_type          = "c7i.large"
   key_name               = "sanikap"
   vpc_security_group_ids = ["sg-0dd4a900da5f1060a"]
