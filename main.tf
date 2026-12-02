@@ -51,10 +51,10 @@ resource "aws_eks_node_group" "workers" {
   }
 
   depends_on = [
-    aws_iam_role_policy_attachment.worker_node_policy,
-    aws_iam_role_policy_attachment.cni_policy,
-    aws_iam_role_policy_attachment.ecr_pull_policy
-  ]
+  aws_iam_role_policy_attachment.worker_node_policy,
+  aws_iam_role_policy_attachment.ecr_pull_policy,
+  aws_iam_role_policy_attachment.cni_policy
+]
 }
 
 
@@ -129,5 +129,12 @@ resource "aws_iam_role_policy_attachment" "ecr_policy" {
 
 resource "aws_iam_role_policy_attachment" "cni_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy"
+  role       = aws_iam_role.node_role.name
+}
+
+// ECR Pull Policy for Worker Nodes
+
+resource "aws_iam_role_policy_attachment" "ecr_pull_policy" {
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
   role       = aws_iam_role.node_role.name
 }
