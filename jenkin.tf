@@ -1,10 +1,78 @@
-// Jenkins Server
+############################
+# UBUNTU AMI
+############################
+
+data "aws_ami" "ubuntu" {
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+
+  filter {
+    name   = "architecture"
+    values = ["x86_64"]
+  }
+}
+
+############################
+# JENKINS SECURITY GROUP
+############################
+
+resource "aws_security_group" "jenkins_sg" {
+  name        = "jenkins-security-group"
+  description = "Allow SSH and Jenkins access"
+
+  vpc_id = data.aws_vpc.default.id
+
+  ingress {
+    description = "SSH"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "Jenkins UI"
+    from_port   = 8081
+    to_port     = 8081
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "jenkins-security-group"
+  }
+}
+
+############################
+# JENKINS EC2 INSTANCE
+############################
 
 resource "aws_instance" "jenkins_server" {
-  ami                    = data.aws_ami.ubuntu.id
-  instance_type          = "c7i-flex.large"
-  subnet_id              = aws_subnet.public[0].id
-  vpc_security_group_ids = [aws_security_group.jenkins_sg.id]
+  ami           = data.aws_ami.ubuntu.id
+  instance_type = "c7i-flex.large"
+
+  subnet_id = data.aws_subnets.default.ids[0]
+
+  vpc_security_group_ids = [
+    aws_security_group.jenkins_sg.id
+  ]
 
   associate_public_ip_address = true
 
@@ -47,59 +115,9 @@ resource "aws_instance" "jenkins_server" {
   }
 }
 
-
-// Jenkins Security Group
-
-resource "aws_security_group" "jenkins_sg" {
-  name   = "jenkins-security-group"
-  vpc_id = data.aws_vpc.default.id
-
-  ingress {
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  ingress {
-    from_port   = 8081
-    to_port     = 8081
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = {
-    Name = "jenkins-security-group"
-  }
-}
-
-
-// Ubuntu AMI
-
-data "aws_ami" "ubuntu" {
-  most_recent = true
-  owners      = ["099720109477"]
-
-  filter {
-    name   = "name"
-    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
-  }
-
-  filter {
-    name   = "virtualization-type"
-    values = ["hvm"]
-  }
-}
-
-
-// Jenkins Outputs
+############################
+# JENKINS OUTPUTS
+############################
 
 output "jenkins_public_ip" {
   description = "Jenkins EC2 Public IP"
@@ -111,7 +129,12 @@ output "jenkins_instance_id" {
   value       = aws_instance.jenkins_server.id
 }
 
+output "jenkins_url" {
+  description = "Jenkins Dashboard"
+  value       = "http://${aws_instance.jenkins_server.public_ip}:8081"
+}
+
 output "jenkins_unlock_password_command" {
-  description = "Run this command to retrieve Jenkins unlock password"
+  description = "Command to retrieve Jenkins unlock password"
   value       = "ssh ubuntu@${aws_instance.jenkins_server.public_ip} 'sudo cat /var/lib/jenkins/secrets/initialAdminPassword'"
 }
