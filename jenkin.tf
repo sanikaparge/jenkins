@@ -1,5 +1,4 @@
-
-//jenkins server
+// Jenkins Server
 
 resource "aws_instance" "jenkins_server" {
   ami                    = data.aws_ami.ubuntu.id
@@ -28,7 +27,6 @@ resource "aws_instance" "jenkins_server" {
       > /etc/apt/sources.list.d/jenkins.list
 
     apt-get update -y
-
     apt-get install -y jenkins
 
     mkdir -p /etc/systemd/system/jenkins.service.d
@@ -50,8 +48,7 @@ resource "aws_instance" "jenkins_server" {
 }
 
 
-
-//sg group
+// Jenkins Security Group
 
 resource "aws_security_group" "jenkins_sg" {
   name   = "jenkins-security-group"
@@ -83,7 +80,8 @@ resource "aws_security_group" "jenkins_sg" {
   }
 }
 
-//get ubuntu ami
+
+// Ubuntu AMI
 
 data "aws_ami" "ubuntu" {
   most_recent = true
@@ -101,10 +99,19 @@ data "aws_ami" "ubuntu" {
 }
 
 
+// Jenkins Outputs
+
 output "jenkins_public_ip" {
-
   description = "Jenkins EC2 Public IP"
+  value       = aws_instance.jenkins_server.public_ip
+}
 
-  value       = aws_instance.jenkins.public_ip
+output "jenkins_instance_id" {
+  description = "Jenkins EC2 Instance ID"
+  value       = aws_instance.jenkins_server.id
+}
 
+output "jenkins_unlock_password_command" {
+  description = "Run this command to retrieve Jenkins unlock password"
+  value       = "ssh ubuntu@${aws_instance.jenkins_server.public_ip} 'sudo cat /var/lib/jenkins/secrets/initialAdminPassword'"
 }
