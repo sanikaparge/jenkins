@@ -99,3 +99,12 @@ data "aws_ami" "ubuntu" {
     values = ["hvm"]
   }
 }
+
+
+output "jenkins_public_ip" {
+
+  description = "Jenkins EC2 Public IP"
+
+  value       = aws_instance.jenkins.public_ip
+
+}
