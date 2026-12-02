@@ -3,7 +3,7 @@
 
 resource "aws_instance" "jenkins_server" {
   ami                    = data.aws_ami.ubuntu.id
-  instance_type          = "t3.medium"
+  instance_type          = "c7i-flex.large"
   subnet_id              = aws_subnet.public[0].id
   vpc_security_group_ids = [aws_security_group.jenkins_sg.id]
 
