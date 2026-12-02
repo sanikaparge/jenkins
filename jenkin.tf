@@ -52,7 +52,7 @@ resource "aws_instance" "jenkins_server" {
 
 resource "aws_security_group" "jenkins_sg" {
   name   = "jenkins-security-group"
-  vpc_id = aws_vpc.eks_vpc.id
+  vpc_id = data.aws_vpc.default.id
 
   ingress {
     from_port   = 22
