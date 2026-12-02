@@ -4,38 +4,39 @@ provider "aws" {
 
 locals {
   cluster_name = "cluster1"
-  k8s_version  = "1.35" # must match a version Canonical publishes an Ubuntu EKS AMI for (see note below)
+  k8s_version  = "1.35"
   ubuntu_ver   = "24.04"
 }
 
-########################
-# Cluster IAM role
-########################
+############################
+# EKS CLUSTER IAM ROLE
+############################
+
 resource "aws_iam_role" "cluster1" {
   name = "eks-cluster-example987"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Action = ["sts:AssumeRole", "sts:TagSession"]
-        Effect = "Allow"
-        Principal = {
-          Service = "eks.amazonaws.com"
-        }
+    Statement = [{
+      Action = ["sts:AssumeRole", "sts:TagSession"]
+      Effect = "Allow"
+
+      Principal = {
+        Service = "eks.amazonaws.com"
       }
-    ]
+    }]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "cluster_AmazonEKSClusterPolicy" {
+resource "aws_iam_role_policy_attachment" "cluster_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
   role       = aws_iam_role.cluster1.name
 }
 
-########################
-# Network (default VPC)
-########################
+############################
+# DEFAULT VPC
+############################
+
 data "aws_vpc" "default" {
   default = true
 }
@@ -47,9 +48,10 @@ data "aws_subnets" "default" {
   }
 }
 
-########################
-# EKS cluster
-########################
+############################
+# EKS CLUSTER
+############################
+
 resource "aws_eks_cluster" "cluster1" {
   name     = local.cluster_name
   role_arn = aws_iam_role.cluster1.arn
@@ -62,64 +64,73 @@ resource "aws_eks_cluster" "cluster1" {
 
   vpc_config {
     subnet_ids = data.aws_subnets.default.ids
+
+    endpoint_public_access  = true
+    endpoint_private_access = true
   }
 
   depends_on = [
-    aws_iam_role_policy_attachment.cluster_AmazonEKSClusterPolicy
+    aws_iam_role_policy_attachment.cluster_policy
   ]
 }
 
-########################
-# Worker node IAM role
-########################
+############################
+# WORKER NODE IAM ROLE
+############################
+
 resource "aws_iam_role" "worker_nodes" {
   name = "eks-worker-node-role-example987"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Action = "sts:AssumeRole"
-        Effect = "Allow"
-        Principal = {
-          Service = "ec2.amazonaws.com"
-        }
+    Statement = [{
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
+
+      Principal = {
+        Service = "ec2.amazonaws.com"
       }
-    ]
+    }]
   })
 }
 
-resource "aws_iam_role_policy_attachment" "worker_AmazonEKSWorkerNodePolicy" {
+############################
+# WORKER NODE POLICIES
+############################
+
+resource "aws_iam_role_policy_attachment" "worker_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"
   role       = aws_iam_role.worker_nodes.name
 }
 
-resource "aws_iam_role_policy_attachment" "worker_AmazonEKS_CNI_Policy" {
+resource "aws_iam_role_policy_attachment" "cni_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy"
   role       = aws_iam_role.worker_nodes.name
 }
 
-resource "aws_iam_role_policy_attachment" "worker_AmazonEC2ContainerRegistryReadOnly" {
+resource "aws_iam_role_policy_attachment" "ecr_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
   role       = aws_iam_role.worker_nodes.name
 }
 
-########################
-# Ubuntu AMI (Canonical official EKS image)
-########################
+############################
+# UBUNTU EKS AMI
+############################
+
 data "aws_ssm_parameter" "ubuntu_eks_ami" {
   name = "/aws/service/canonical/ubuntu/eks/${local.ubuntu_ver}/${local.k8s_version}/stable/current/amd64/hvm/ebs-gp3/ami-id"
 }
 
-########################
-# Launch template
-########################
+############################
+# LAUNCH TEMPLATE
+############################
+
 resource "aws_launch_template" "ubuntu_nodes" {
+
   name_prefix   = "eks-ubuntu-"
   image_id      = data.aws_ssm_parameter.ubuntu_eks_ami.value
   instance_type = "c7i-flex.large"
 
-  # Custom AMI => you must supply the bootstrap yourself
   user_data = base64encode(<<-EOF
     #!/bin/bash
     set -ex
@@ -128,7 +139,8 @@ resource "aws_launch_template" "ubuntu_nodes" {
   )
 
   block_device_mappings {
-    device_name = "/dev/sda1" # Ubuntu root device
+    device_name = "/dev/sda1"
+
     ebs {
       volume_size           = 30
       volume_type           = "gp3"
@@ -139,36 +151,38 @@ resource "aws_launch_template" "ubuntu_nodes" {
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 2 # needed so pods can reach IMDS
+    http_put_response_hop_limit = 2
   }
 
   tag_specifications {
     resource_type = "instance"
+
     tags = {
       Name = "eks-ubuntu-worker"
     }
   }
 }
 
-########################
-# Managed node group (Ubuntu)
-########################
+############################
+# EKS WORKER NODE GROUP
+############################
+
 resource "aws_eks_node_group" "worker_nodes" {
+
   cluster_name    = aws_eks_cluster.cluster1.name
   node_group_name = "worker-nodes-ubuntu"
   node_role_arn   = aws_iam_role.worker_nodes.arn
-  subnet_ids      = data.aws_subnets.default.ids
 
-  # Do NOT set ami_type / instance_types / disk_size here;
-  # they come from the launch template.
+  subnet_ids = data.aws_subnets.default.ids
+
   launch_template {
     id      = aws_launch_template.ubuntu_nodes.id
     version = aws_launch_template.ubuntu_nodes.latest_version
   }
 
   scaling_config {
-    desired_size = 1
-    min_size     = 1
+    desired_size = 2
+    min_size     = 2
     max_size     = 2
   }
 
@@ -177,10 +191,22 @@ resource "aws_eks_node_group" "worker_nodes" {
   }
 
   depends_on = [
-    aws_iam_role_policy_attachment.worker_AmazonEKSWorkerNodePolicy,
-    aws_iam_role_policy_attachment.worker_AmazonEKS_CNI_Policy,
-    aws_iam_role_policy_attachment.worker_AmazonEC2ContainerRegistryReadOnly
+    aws_iam_role_policy_attachment.worker_policy,
+    aws_iam_role_policy_attachment.cni_policy,
+    aws_iam_role_policy_attachment.ecr_policy
   ]
+}
+
+############################
+# OUTPUTS
+############################
+
+output "cluster_name" {
+  value = aws_eks_cluster.cluster1.name
+}
+
+output "worker_node_group" {
+  value = aws_eks_node_group.worker_nodes.node_group_name
 }
 
 output "update_kubeconfig" {
