@@ -364,3 +364,15 @@ resource "aws_vpc_security_group_ingress_rule" "jenkins_to_eks" {
   from_port   = 443
   to_port     = 443
 }
+
+
+root_block_device {
+  volume_size = 50
+  volume_type = "gp3"
+
+  delete_on_termination = true
+
+  tags = {
+    Name = "jenkins-root-volume"
+  }
+}
