@@ -61,6 +61,49 @@ resource "aws_security_group" "jenkins_sg" {
 }
 
 ############################
+# [ADDED] IAM ROLE FOR JENKINS EC2
+############################
+
+resource "aws_iam_role" "jenkins_role" {
+  name = "jenkins-ec2-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "ec2.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "jenkins_policy" {
+  name = "jenkins-eks-ssm-access"
+  role = aws_iam_role.jenkins_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["eks:DescribeCluster", "eks:ListClusters"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:PutParameter"]
+        Resource = "arn:aws:ssm:ap-northeast-1:*:parameter/jenkins/*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_instance_profile" "jenkins_profile" {
+  name = "jenkins-instance-profile"
+  role = aws_iam_role.jenkins_role.name
+}
+
+############################
 # JENKINS EC2 INSTANCE
 ############################
 
@@ -75,6 +118,9 @@ resource "aws_instance" "jenkins_server" {
   ]
 
   associate_public_ip_address = true
+
+  # [ADDED]
+  iam_instance_profile = aws_iam_instance_profile.jenkins_profile.name
 
   ############################
   # ROOT BLOCK DEVICE
@@ -286,6 +332,42 @@ apt-get update -y
 apt-get install -y terraform
 
 ########################################
+# [ADDED] RESTART JENKINS ON PORT 8081
+########################################
+
+echo "===== RESTART JENKINS ====="
+
+systemctl daemon-reload
+
+systemctl restart jenkins
+
+########################################
+# [ADDED] STORE JENKINS UNLOCK PASSWORD IN SSM
+########################################
+
+echo "===== STORE JENKINS PASSWORD IN SSM ====="
+
+IMDS_TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+
+INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" \
+  http://169.254.169.254/latest/meta-data/instance-id)
+
+for i in $(seq 1 60); do
+  [ -s /var/lib/jenkins/secrets/initialAdminPassword ] && break
+  sleep 5
+done
+
+set +x
+aws ssm put-parameter \
+  --name "/jenkins/$INSTANCE_ID/initial-admin-password" \
+  --type SecureString \
+  --overwrite \
+  --region ap-northeast-1 \
+  --value "$(cat /var/lib/jenkins/secrets/initialAdminPassword)"
+set -x
+
+########################################
 # WAIT FOR EKS CLUSTER
 ########################################
 
@@ -397,6 +479,33 @@ EOF
 }
 
 ############################
+# [ADDED] WAIT FOR + READ JENKINS UNLOCK PASSWORD
+############################
+
+resource "terraform_data" "wait_for_jenkins_password" {
+  depends_on = [aws_instance.jenkins_server]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      for i in $(seq 1 90); do
+        aws ssm get-parameter \
+          --name "/jenkins/${aws_instance.jenkins_server.id}/initial-admin-password" \
+          --region ap-northeast-1 >/dev/null 2>&1 && exit 0
+        sleep 10
+      done
+      echo "Timed out waiting for Jenkins password" && exit 1
+    EOT
+  }
+}
+
+data "aws_ssm_parameter" "jenkins_password" {
+  name            = "/jenkins/${aws_instance.jenkins_server.id}/initial-admin-password"
+  with_decryption = true
+
+  depends_on = [terraform_data.wait_for_jenkins_password]
+}
+
+############################
 # JENKINS OUTPUTS
 ############################
 
@@ -418,6 +527,12 @@ output "jenkins_url" {
 output "jenkins_unlock_password_command" {
   description = "Command to retrieve Jenkins unlock password"
   value       = "ssh ubuntu@${aws_instance.jenkins_server.public_ip} 'sudo cat /var/lib/jenkins/secrets/initialAdminPassword'"
+}
+
+# [ADDED] Shows the actual unlock password
+output "jenkins_unlock_password" {
+  description = "Jenkins initial admin (unlock) password"
+  value       = nonsensitive(data.aws_ssm_parameter.jenkins_password.value)
 }
 
 ############################################
