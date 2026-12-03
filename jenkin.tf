@@ -76,6 +76,24 @@ resource "aws_instance" "jenkins_server" {
 
   associate_public_ip_address = true
 
+  ############################
+  # ROOT BLOCK DEVICE
+  ############################
+
+  root_block_device {
+    volume_size           = 50
+    volume_type           = "gp3"
+    delete_on_termination = true
+
+    tags = {
+      Name = "jenkins-root-volume"
+    }
+  }
+
+  ############################
+  # USER DATA
+  ############################
+
   user_data = <<-EOF
 #!/bin/bash
 
@@ -131,7 +149,7 @@ apt-get update -y
 apt-get install -y jenkins
 
 ########################################
-# CHANGE JENKINS PORT 8080 TO 8081
+# CONFIGURE JENKINS PORT 8081
 ########################################
 
 echo "===== CONFIGURE JENKINS PORT ====="
@@ -149,10 +167,6 @@ systemctl daemon-reload
 
 systemctl enable jenkins
 
-systemctl restart jenkins
-
-echo "===== JENKINS STARTED ON PORT 8081 ====="
-
 ########################################
 # INSTALL JAVA 17
 ########################################
@@ -162,7 +176,7 @@ echo "===== INSTALL JAVA 17 ====="
 apt-get install -y openjdk-17-jdk
 
 ########################################
-# CONFIGURE JAVA 17 FOR MAVEN
+# CONFIGURE MAVEN JAVA 17
 ########################################
 
 echo "===== CONFIGURE MAVEN JAVA 17 ====="
@@ -272,14 +286,70 @@ apt-get update -y
 apt-get install -y terraform
 
 ########################################
-# RESTART JENKINS AFTER INSTALLATIONS
+# WAIT FOR EKS CLUSTER
 ########################################
 
-echo "===== FINAL JENKINS RESTART ====="
+echo "===== WAIT FOR EKS CLUSTER ====="
 
-systemctl daemon-reload
+EKS_REGION="ap-northeast-1"
+EKS_CLUSTER="cluster1"
 
-systemctl restart jenkins
+########################################
+# CONFIGURE JENKINS KUBECONFIG
+########################################
+
+echo "===== CONFIGURE JENKINS KUBECONFIG ====="
+
+mkdir -p /var/lib/jenkins/.kube
+
+chown -R jenkins:jenkins /var/lib/jenkins/.kube
+
+########################################
+# CONNECT JENKINS TO EKS
+########################################
+
+echo "===== CONNECT TO EKS CLUSTER ====="
+
+for i in $(seq 1 30); do
+
+  if sudo -u jenkins env HOME=/var/lib/jenkins \
+    AWS_DEFAULT_REGION=$EKS_REGION \
+    aws eks update-kubeconfig \
+    --name $EKS_CLUSTER \
+    --region $EKS_REGION \
+    --kubeconfig /var/lib/jenkins/.kube/config; then
+
+    echo "EKS KUBECONFIG CONFIGURED"
+    break
+  fi
+
+  echo "Waiting for EKS cluster... Attempt $i"
+  sleep 20
+
+done
+
+########################################
+# VERIFY EKS CONNECTION
+########################################
+
+echo "===== VERIFY EKS CONNECTION ====="
+
+chown -R jenkins:jenkins /var/lib/jenkins/.kube
+
+sudo -u jenkins env HOME=/var/lib/jenkins \
+  kubectl --kubeconfig=/var/lib/jenkins/.kube/config \
+  cluster-info
+
+########################################
+# VERIFY EKS NODES
+########################################
+
+echo "===== EKS NODE STATUS ====="
+
+sudo -u jenkins env HOME=/var/lib/jenkins \
+  kubectl --kubeconfig=/var/lib/jenkins/.kube/config \
+  get nodes
+
 
 ########################################
 # VERIFY INSTALLATIONS
@@ -289,9 +359,9 @@ echo "===== JAVA 17 ====="
 
 /usr/lib/jvm/java-17-openjdk-amd64/bin/java -version
 
-echo "===== JENKINS JAVA 21 ====="
+echo "===== JAVA 21 ====="
 
-java -version
+/usr/lib/jvm/java-21-openjdk-amd64/bin/java -version
 
 echo "===== MAVEN ====="
 
@@ -320,6 +390,7 @@ systemctl status jenkins --no-pager
 echo "===== JENKINS SETUP COMPLETED ====="
 
 EOF
+
   tags = {
     Name = "jenkins-server"
   }
@@ -354,6 +425,7 @@ output "jenkins_unlock_password_command" {
 ############################################
 
 resource "aws_vpc_security_group_ingress_rule" "jenkins_to_eks" {
+
   security_group_id = aws_eks_cluster.cluster1.vpc_config[0].cluster_security_group_id
 
   referenced_security_group_id = aws_security_group.jenkins_sg.id
@@ -363,16 +435,4 @@ resource "aws_vpc_security_group_ingress_rule" "jenkins_to_eks" {
   ip_protocol = "tcp"
   from_port   = 443
   to_port     = 443
-}
-
-
-root_block_device {
-  volume_size = 50
-  volume_type = "gp3"
-
-  delete_on_termination = true
-
-  tags = {
-    Name = "jenkins-root-volume"
-  }
 }
