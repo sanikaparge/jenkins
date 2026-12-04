@@ -69,6 +69,7 @@ resource "aws_iam_role" "jenkins_role" {
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
+
     Statement = [{
       Effect = "Allow"
       Action = "sts:AssumeRole"
@@ -78,36 +79,41 @@ resource "aws_iam_role" "jenkins_role" {
       }
     }]
   })
+}
 
-  inline_policy {
-    name = "jenkins-eks-ssm-access"
+############################
+# JENKINS IAM POLICY
+############################
 
-    policy = jsonencode({
-      Version = "2012-10-17"
+resource "aws_iam_role_policy" "jenkins_policy" {
+  name = "jenkins-eks-ssm-access"
+  role = aws_iam_role.jenkins_role.name
 
-      Statement = [
-        {
-          Effect = "Allow"
+  policy = jsonencode({
+    Version = "2012-10-17"
 
-          Action = [
-            "eks:DescribeCluster",
-            "eks:ListClusters"
-          ]
+    Statement = [
+      {
+        Effect = "Allow"
 
-          Resource = "*"
-        },
-        {
-          Effect = "Allow"
+        Action = [
+          "eks:DescribeCluster",
+          "eks:ListClusters"
+        ]
 
-          Action = [
-            "ssm:PutParameter"
-          ]
+        Resource = "*"
+      },
+      {
+        Effect = "Allow"
 
-          Resource = "arn:aws:ssm:ap-south-1:*:parameter/jenkins/*"
-        }
-      ]
-    })
-  }
+        Action = [
+          "ssm:PutParameter"
+        ]
+
+        Resource = "arn:aws:ssm:ap-south-1:*:parameter/jenkins/*"
+      }
+    ]
+  })
 }
 
 ############################
@@ -168,7 +174,7 @@ apt-get install -y \
 apt-get install -y openjdk-21-jre
 
 ########################################
-# JENKINS
+# JENKINS INSTALLATION
 ########################################
 
 install -m 0755 -d /etc/apt/keyrings
@@ -260,7 +266,7 @@ unzip -q awscliv2.zip
 ./aws/install
 
 ########################################
-# KUBECTL 1.35
+# KUBECTL
 ########################################
 
 KUBECTL_VERSION=$(curl -L -s https://dl.k8s.io/release/stable-1.35.txt)
@@ -309,12 +315,16 @@ done
 
 set +x
 
-aws ssm put-parameter \
-  --name "/jenkins/$INSTANCE_ID/initial-admin-password" \
-  --type SecureString \
-  --overwrite \
-  --region ap-south-1 \
-  --value "$(cat /var/lib/jenkins/secrets/initialAdminPassword)"
+if [ -s /var/lib/jenkins/secrets/initialAdminPassword ]; then
+  aws ssm put-parameter \
+    --name "/jenkins/$INSTANCE_ID/initial-admin-password" \
+    --type SecureString \
+    --overwrite \
+    --region ap-south-1 \
+    --value "$(cat /var/lib/jenkins/secrets/initialAdminPassword)"
+else
+  echo "Jenkins initial password file was not created"
+fi
 
 set -x
 
@@ -381,6 +391,7 @@ EOF
   }
 
   depends_on = [
+    aws_iam_role_policy.jenkins_policy,
     aws_vpc_security_group_ingress_rule.jenkins_to_eks
   ]
 }
@@ -406,6 +417,7 @@ output "jenkins_url" {
 
 output "jenkins_unlock_password_command" {
   description = "Command to retrieve Jenkins password"
+
   value = "aws ssm get-parameter --name /jenkins/${aws_instance.jenkins_server.id}/initial-admin-password --with-decryption --query Parameter.Value --output text --region ap-south-1"
 }
 
@@ -424,4 +436,3 @@ resource "aws_vpc_security_group_ingress_rule" "jenkins_to_eks" {
   from_port   = 443
   to_port     = 443
 }
-
