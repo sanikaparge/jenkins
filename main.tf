@@ -1,4 +1,3 @@
-
 terraform {
   required_version = ">= 1.5.0"
 
@@ -11,7 +10,7 @@ terraform {
 }
 
 provider "aws" {
-  region = "ap-northeast-1"
+  region = "ap-south-1"
 }
 
 locals {
@@ -265,6 +264,5 @@ output "worker_ami_id" {
 }
 
 output "update_kubeconfig" {
-  value = "aws eks update-kubeconfig --region ap-northeast-1 --name ${aws_eks_cluster.cluster1.name}"
+  value = "aws eks update-kubeconfig --region ap-south-1 --name ${aws_eks_cluster.cluster1.name}"
 }
-
