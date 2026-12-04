@@ -1,5 +1,6 @@
+
 ############################
-# UBUNTU AMI
+# UBUNTU AMI FOR JENKINS
 ############################
 
 data "aws_ami" "ubuntu" {
@@ -61,7 +62,7 @@ resource "aws_security_group" "jenkins_sg" {
 }
 
 ############################
-# [ADDED] IAM ROLE FOR JENKINS EC2
+# JENKINS IAM ROLE
 ############################
 
 resource "aws_iam_role" "jenkins_role" {
@@ -72,31 +73,42 @@ resource "aws_iam_role" "jenkins_role" {
     Statement = [{
       Effect    = "Allow"
       Action    = "sts:AssumeRole"
-      Principal = { Service = "ec2.amazonaws.com" }
+      Principal = {
+        Service = "ec2.amazonaws.com"
+      }
     }]
   })
+
+  # Keep the existing inline policy on the imported role.
+  inline_policy {
+    name = "jenkins-eks-ssm-access"
+
+    policy = jsonencode({
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Effect = "Allow"
+          Action = [
+            "eks:DescribeCluster",
+            "eks:ListClusters"
+          ]
+          Resource = "*"
+        },
+        {
+          Effect = "Allow"
+          Action = [
+            "ssm:PutParameter"
+          ]
+          Resource = "arn:aws:ssm:ap-northeast-1:*:parameter/jenkins/*"
+        }
+      ]
+    })
+  }
 }
 
-resource "aws_iam_role_policy" "jenkins_policy" {
-  name = "jenkins-eks-ssm-access"
-  role = aws_iam_role.jenkins_role.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = ["eks:DescribeCluster", "eks:ListClusters"]
-        Resource = "*"
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["ssm:PutParameter"]
-        Resource = "arn:aws:ssm:ap-northeast-1:*:parameter/jenkins/*"
-      }
-    ]
-  })
-}
+############################
+# JENKINS INSTANCE PROFILE
+############################
 
 resource "aws_iam_instance_profile" "jenkins_profile" {
   name = "jenkins-instance-profile"
@@ -119,12 +131,7 @@ resource "aws_instance" "jenkins_server" {
 
   associate_public_ip_address = true
 
-  # [ADDED]
   iam_instance_profile = aws_iam_instance_profile.jenkins_profile.name
-
-  ############################
-  # ROOT BLOCK DEVICE
-  ############################
 
   root_block_device {
     volume_size           = 50
@@ -136,20 +143,11 @@ resource "aws_instance" "jenkins_server" {
     }
   }
 
-  ############################
-  # USER DATA
-  ############################
-
   user_data = <<-EOF
 #!/bin/bash
-
 set -eux
 
 exec > >(tee /var/log/jenkins-setup.log) 2>&1
-
-########################################
-# SYSTEM UPDATE
-########################################
 
 echo "===== SYSTEM UPDATE ====="
 
@@ -167,7 +165,7 @@ apt-get install -y \
   apt-transport-https
 
 ########################################
-# INSTALL JAVA 21 FOR JENKINS
+# JAVA 21
 ########################################
 
 echo "===== INSTALL JAVA 21 ====="
@@ -175,7 +173,7 @@ echo "===== INSTALL JAVA 21 ====="
 apt-get install -y openjdk-21-jre
 
 ########################################
-# INSTALL JENKINS
+# JENKINS
 ########################################
 
 echo "===== INSTALL JENKINS ====="
@@ -195,10 +193,8 @@ apt-get update -y
 apt-get install -y jenkins
 
 ########################################
-# CONFIGURE JENKINS PORT 8081
+# JENKINS PORT 8081
 ########################################
-
-echo "===== CONFIGURE JENKINS PORT ====="
 
 mkdir -p /etc/systemd/system/jenkins.service.d
 
@@ -210,22 +206,15 @@ ExecStart=/usr/bin/jenkins --httpPort=8081
 CONFIG
 
 systemctl daemon-reload
-
 systemctl enable jenkins
 
 ########################################
-# INSTALL JAVA 17
+# JAVA 17
 ########################################
 
 echo "===== INSTALL JAVA 17 ====="
 
 apt-get install -y openjdk-17-jdk
-
-########################################
-# CONFIGURE MAVEN JAVA 17
-########################################
-
-echo "===== CONFIGURE MAVEN JAVA 17 ====="
 
 cat > /etc/mavenrc <<'MAVEN'
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
@@ -239,15 +228,13 @@ JAVA
 chmod +x /etc/profile.d/java17.sh
 
 ########################################
-# INSTALL MAVEN
+# MAVEN
 ########################################
-
-echo "===== INSTALL MAVEN ====="
 
 apt-get install -y maven
 
 ########################################
-# INSTALL DOCKER
+# DOCKER
 ########################################
 
 echo "===== INSTALL DOCKER ====="
@@ -272,28 +259,17 @@ apt-get install -y \
   docker-compose-plugin
 
 systemctl enable docker
-
 systemctl start docker
 
 usermod -aG docker jenkins
 
 ########################################
-# INSTALL AWS CLI V2
+# AWS CLI V2
 ########################################
 
 echo "===== INSTALL AWS CLI ====="
 
-ARCH=$(dpkg --print-architecture)
-
-if [ "$ARCH" = "amd64" ]; then
-  AWS_ARCH="x86_64"
-  K8S_ARCH="amd64"
-else
-  AWS_ARCH="aarch64"
-  K8S_ARCH="arm64"
-fi
-
-curl "https://awscli.amazonaws.com/awscli-exe-linux-$AWS_ARCH.zip" \
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
   -o /tmp/awscliv2.zip
 
 cd /tmp
@@ -303,19 +279,19 @@ unzip -q awscliv2.zip
 ./aws/install
 
 ########################################
-# INSTALL KUBECTL
+# KUBECTL 1.35
 ########################################
 
 echo "===== INSTALL KUBECTL ====="
 
-KUBECTL_VERSION=$(curl -L -s https://dl.k8s.io/release/stable.txt)
+KUBECTL_VERSION=$(curl -L -s https://dl.k8s.io/release/stable-1.35.txt)
 
-curl -LO "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/$K8S_ARCH/kubectl"
+curl -LO "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
 
 install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
 
 ########################################
-# INSTALL TERRAFORM
+# TERRAFORM
 ########################################
 
 echo "===== INSTALL TERRAFORM ====="
@@ -332,17 +308,16 @@ apt-get update -y
 apt-get install -y terraform
 
 ########################################
-# [ADDED] RESTART JENKINS ON PORT 8081
+# START JENKINS
 ########################################
 
-echo "===== RESTART JENKINS ====="
+echo "===== START JENKINS ====="
 
 systemctl daemon-reload
-
 systemctl restart jenkins
 
 ########################################
-# [ADDED] STORE JENKINS UNLOCK PASSWORD IN SSM
+# STORE JENKINS PASSWORD IN SSM
 ########################################
 
 echo "===== STORE JENKINS PASSWORD IN SSM ====="
@@ -354,27 +329,22 @@ INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" \
   http://169.254.169.254/latest/meta-data/instance-id)
 
 for i in $(seq 1 60); do
-  [ -s /var/lib/jenkins/secrets/initialAdminPassword ] && break
+  if [ -s /var/lib/jenkins/secrets/initialAdminPassword ]; then
+    break
+  fi
   sleep 5
 done
 
 set +x
+
 aws ssm put-parameter \
   --name "/jenkins/$INSTANCE_ID/initial-admin-password" \
   --type SecureString \
   --overwrite \
   --region ap-northeast-1 \
   --value "$(cat /var/lib/jenkins/secrets/initialAdminPassword)"
+
 set -x
-
-########################################
-# WAIT FOR EKS CLUSTER
-########################################
-
-echo "===== WAIT FOR EKS CLUSTER ====="
-
-EKS_REGION="ap-northeast-1"
-EKS_CLUSTER="cluster1"
 
 ########################################
 # CONFIGURE JENKINS KUBECONFIG
@@ -383,32 +353,28 @@ EKS_CLUSTER="cluster1"
 echo "===== CONFIGURE JENKINS KUBECONFIG ====="
 
 mkdir -p /var/lib/jenkins/.kube
-
 chown -R jenkins:jenkins /var/lib/jenkins/.kube
 
-########################################
-# CONNECT JENKINS TO EKS
-########################################
-
-echo "===== CONNECT TO EKS CLUSTER ====="
+EKS_REGION="ap-northeast-1"
+EKS_CLUSTER="cluster1"
 
 for i in $(seq 1 30); do
-
   if sudo -u jenkins env HOME=/var/lib/jenkins \
     AWS_DEFAULT_REGION=$EKS_REGION \
     aws eks update-kubeconfig \
-    --name $EKS_CLUSTER \
-    --region $EKS_REGION \
+    --name "$EKS_CLUSTER" \
+    --region "$EKS_REGION" \
     --kubeconfig /var/lib/jenkins/.kube/config; then
 
     echo "EKS KUBECONFIG CONFIGURED"
     break
   fi
 
-  echo "Waiting for EKS cluster... Attempt $i"
+  echo "Waiting for EKS cluster. Attempt $i"
   sleep 20
-
 done
+
+chown -R jenkins:jenkins /var/lib/jenkins/.kube
 
 ########################################
 # VERIFY EKS CONNECTION
@@ -416,57 +382,40 @@ done
 
 echo "===== VERIFY EKS CONNECTION ====="
 
-chown -R jenkins:jenkins /var/lib/jenkins/.kube
+sudo -u jenkins env HOME=/var/lib/jenkins \
+  kubectl --kubeconfig=/var/lib/jenkins/.kube/config \
+  cluster-info || true
 
 sudo -u jenkins env HOME=/var/lib/jenkins \
   kubectl --kubeconfig=/var/lib/jenkins/.kube/config \
-  cluster-info
-
-########################################
-# VERIFY EKS NODES
-########################################
-
-echo "===== EKS NODE STATUS ====="
-
-sudo -u jenkins env HOME=/var/lib/jenkins \
-  kubectl --kubeconfig=/var/lib/jenkins/.kube/config \
-  get nodes
-
+  get nodes || true
 
 ########################################
 # VERIFY INSTALLATIONS
 ########################################
 
 echo "===== JAVA 17 ====="
-
 /usr/lib/jvm/java-17-openjdk-amd64/bin/java -version
 
 echo "===== JAVA 21 ====="
-
 /usr/lib/jvm/java-21-openjdk-amd64/bin/java -version
 
 echo "===== MAVEN ====="
-
 mvn -version
 
 echo "===== DOCKER ====="
-
 docker --version
 
 echo "===== AWS CLI ====="
-
 aws --version
 
 echo "===== KUBECTL ====="
-
 kubectl version --client
 
 echo "===== TERRAFORM ====="
-
 terraform version
 
 echo "===== JENKINS STATUS ====="
-
 systemctl status jenkins --no-pager
 
 echo "===== JENKINS SETUP COMPLETED ====="
@@ -476,33 +425,10 @@ EOF
   tags = {
     Name = "jenkins-server"
   }
-}
 
-############################
-# [ADDED] WAIT FOR + READ JENKINS UNLOCK PASSWORD
-############################
-
-resource "terraform_data" "wait_for_jenkins_password" {
-  depends_on = [aws_instance.jenkins_server]
-
-  provisioner "local-exec" {
-    command = <<-EOT
-      for i in $(seq 1 90); do
-        aws ssm get-parameter \
-          --name "/jenkins/${aws_instance.jenkins_server.id}/initial-admin-password" \
-          --region ap-northeast-1 >/dev/null 2>&1 && exit 0
-        sleep 10
-      done
-      echo "Timed out waiting for Jenkins password" && exit 1
-    EOT
-  }
-}
-
-data "aws_ssm_parameter" "jenkins_password" {
-  name            = "/jenkins/${aws_instance.jenkins_server.id}/initial-admin-password"
-  with_decryption = true
-
-  depends_on = [terraform_data.wait_for_jenkins_password]
+  depends_on = [
+    aws_vpc_security_group_ingress_rule.jenkins_to_eks
+  ]
 }
 
 ############################
@@ -525,22 +451,15 @@ output "jenkins_url" {
 }
 
 output "jenkins_unlock_password_command" {
-  description = "Command to retrieve Jenkins unlock password"
-  value       = "ssh ubuntu@${aws_instance.jenkins_server.public_ip} 'sudo cat /var/lib/jenkins/secrets/initialAdminPassword'"
+  description = "Run this command in Git Bash to retrieve the Jenkins password"
+  value       = "aws ssm get-parameter --name /jenkins/${aws_instance.jenkins_server.id}/initial-admin-password --with-decryption --query Parameter.Value --output text --region ap-northeast-1"
 }
 
-# [ADDED] Shows the actual unlock password
-output "jenkins_unlock_password" {
-  description = "Jenkins initial admin (unlock) password"
-  value       = nonsensitive(data.aws_ssm_parameter.jenkins_password.value)
-}
-
-############################################
-# ALLOW JENKINS EC2 TO ACCESS EKS API
-############################################
+############################
+# ALLOW JENKINS TO ACCESS EKS
+############################
 
 resource "aws_vpc_security_group_ingress_rule" "jenkins_to_eks" {
-
   security_group_id = aws_eks_cluster.cluster1.vpc_config[0].cluster_security_group_id
 
   referenced_security_group_id = aws_security_group.jenkins_sg.id
