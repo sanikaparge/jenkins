@@ -1,4 +1,3 @@
-
 ############################
 # UBUNTU AMI FOR JENKINS
 ############################
@@ -71,35 +70,40 @@ resource "aws_iam_role" "jenkins_role" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRole"
+      Effect = "Allow"
+      Action = "sts:AssumeRole"
+
       Principal = {
         Service = "ec2.amazonaws.com"
       }
     }]
   })
 
-  # Keep the existing inline policy on the imported role.
   inline_policy {
     name = "jenkins-eks-ssm-access"
 
     policy = jsonencode({
       Version = "2012-10-17"
+
       Statement = [
         {
           Effect = "Allow"
+
           Action = [
             "eks:DescribeCluster",
             "eks:ListClusters"
           ]
+
           Resource = "*"
         },
         {
           Effect = "Allow"
+
           Action = [
             "ssm:PutParameter"
           ]
-          Resource = "arn:aws:ssm:ap-northeast-1:*:parameter/jenkins/*"
+
+          Resource = "arn:aws:ssm:ap-south-1:*:parameter/jenkins/*"
         }
       ]
     })
@@ -154,29 +158,18 @@ echo "===== SYSTEM UPDATE ====="
 apt-get update -y
 
 apt-get install -y \
-  curl \
-  wget \
-  unzip \
-  git \
-  gnupg \
-  ca-certificates \
-  fontconfig \
-  software-properties-common \
-  apt-transport-https
+  curl wget unzip git gnupg ca-certificates \
+  fontconfig software-properties-common apt-transport-https
 
 ########################################
 # JAVA 21
 ########################################
-
-echo "===== INSTALL JAVA 21 ====="
 
 apt-get install -y openjdk-21-jre
 
 ########################################
 # JENKINS
 ########################################
-
-echo "===== INSTALL JENKINS ====="
 
 install -m 0755 -d /etc/apt/keyrings
 
@@ -189,7 +182,6 @@ echo "deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc] https://pkg.jenkins.
   > /etc/apt/sources.list.d/jenkins.list
 
 apt-get update -y
-
 apt-get install -y jenkins
 
 ########################################
@@ -211,8 +203,6 @@ systemctl enable jenkins
 ########################################
 # JAVA 17
 ########################################
-
-echo "===== INSTALL JAVA 17 ====="
 
 apt-get install -y openjdk-17-jdk
 
@@ -237,8 +227,6 @@ apt-get install -y maven
 # DOCKER
 ########################################
 
-echo "===== INSTALL DOCKER ====="
-
 install -m 0755 -d /etc/apt/keyrings
 
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
@@ -252,11 +240,8 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
 apt-get update -y
 
 apt-get install -y \
-  docker-ce \
-  docker-ce-cli \
-  containerd.io \
-  docker-buildx-plugin \
-  docker-compose-plugin
+  docker-ce docker-ce-cli containerd.io \
+  docker-buildx-plugin docker-compose-plugin
 
 systemctl enable docker
 systemctl start docker
@@ -267,22 +252,16 @@ usermod -aG docker jenkins
 # AWS CLI V2
 ########################################
 
-echo "===== INSTALL AWS CLI ====="
-
 curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
   -o /tmp/awscliv2.zip
 
 cd /tmp
-
 unzip -q awscliv2.zip
-
 ./aws/install
 
 ########################################
 # KUBECTL 1.35
 ########################################
-
-echo "===== INSTALL KUBECTL ====="
 
 KUBECTL_VERSION=$(curl -L -s https://dl.k8s.io/release/stable-1.35.txt)
 
@@ -294,8 +273,6 @@ install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
 # TERRAFORM
 ########################################
 
-echo "===== INSTALL TERRAFORM ====="
-
 wget -O- https://apt.releases.hashicorp.com/gpg \
   | gpg --dearmor \
   -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
@@ -304,14 +281,11 @@ echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://
   > /etc/apt/sources.list.d/hashicorp.list
 
 apt-get update -y
-
 apt-get install -y terraform
 
 ########################################
 # START JENKINS
 ########################################
-
-echo "===== START JENKINS ====="
 
 systemctl daemon-reload
 systemctl restart jenkins
@@ -319,8 +293,6 @@ systemctl restart jenkins
 ########################################
 # STORE JENKINS PASSWORD IN SSM
 ########################################
-
-echo "===== STORE JENKINS PASSWORD IN SSM ====="
 
 IMDS_TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" \
   -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
@@ -341,7 +313,7 @@ aws ssm put-parameter \
   --name "/jenkins/$INSTANCE_ID/initial-admin-password" \
   --type SecureString \
   --overwrite \
-  --region ap-northeast-1 \
+  --region ap-south-1 \
   --value "$(cat /var/lib/jenkins/secrets/initialAdminPassword)"
 
 set -x
@@ -350,12 +322,10 @@ set -x
 # CONFIGURE JENKINS KUBECONFIG
 ########################################
 
-echo "===== CONFIGURE JENKINS KUBECONFIG ====="
-
 mkdir -p /var/lib/jenkins/.kube
 chown -R jenkins:jenkins /var/lib/jenkins/.kube
 
-EKS_REGION="ap-northeast-1"
+EKS_REGION="ap-south-1"
 EKS_CLUSTER="cluster1"
 
 for i in $(seq 1 30); do
@@ -380,8 +350,6 @@ chown -R jenkins:jenkins /var/lib/jenkins/.kube
 # VERIFY EKS CONNECTION
 ########################################
 
-echo "===== VERIFY EKS CONNECTION ====="
-
 sudo -u jenkins env HOME=/var/lib/jenkins \
   kubectl --kubeconfig=/var/lib/jenkins/.kube/config \
   cluster-info || true
@@ -394,28 +362,14 @@ sudo -u jenkins env HOME=/var/lib/jenkins \
 # VERIFY INSTALLATIONS
 ########################################
 
-echo "===== JAVA 17 ====="
 /usr/lib/jvm/java-17-openjdk-amd64/bin/java -version
-
-echo "===== JAVA 21 ====="
 /usr/lib/jvm/java-21-openjdk-amd64/bin/java -version
-
-echo "===== MAVEN ====="
 mvn -version
-
-echo "===== DOCKER ====="
 docker --version
-
-echo "===== AWS CLI ====="
 aws --version
-
-echo "===== KUBECTL ====="
 kubectl version --client
-
-echo "===== TERRAFORM ====="
 terraform version
 
-echo "===== JENKINS STATUS ====="
 systemctl status jenkins --no-pager
 
 echo "===== JENKINS SETUP COMPLETED ====="
@@ -451,8 +405,8 @@ output "jenkins_url" {
 }
 
 output "jenkins_unlock_password_command" {
-  description = "Run this command in Git Bash to retrieve the Jenkins password"
-  value       = "aws ssm get-parameter --name /jenkins/${aws_instance.jenkins_server.id}/initial-admin-password --with-decryption --query Parameter.Value --output text --region ap-northeast-1"
+  description = "Command to retrieve Jenkins password"
+  value = "aws ssm get-parameter --name /jenkins/${aws_instance.jenkins_server.id}/initial-admin-password --with-decryption --query Parameter.Value --output text --region ap-south-1"
 }
 
 ############################
@@ -470,3 +424,4 @@ resource "aws_vpc_security_group_ingress_rule" "jenkins_to_eks" {
   from_port   = 443
   to_port     = 443
 }
+
