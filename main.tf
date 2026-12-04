@@ -1,3 +1,15 @@
+
+terraform {
+  required_version = ">= 1.5.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 5.0, < 7.0"
+    }
+  }
+}
+
 provider "aws" {
   region = "ap-northeast-1"
 }
@@ -6,6 +18,26 @@ locals {
   cluster_name = "cluster1"
   k8s_version  = "1.35"
   ubuntu_ver   = "24.04"
+
+  common_tags = {
+    Project   = "EKS-DevOps"
+    ManagedBy = "Terraform"
+  }
+}
+
+############################
+# DEFAULT VPC
+############################
+
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
 }
 
 ############################
@@ -26,26 +58,13 @@ resource "aws_iam_role" "cluster1" {
       }
     }]
   })
+
+  tags = local.common_tags
 }
 
 resource "aws_iam_role_policy_attachment" "cluster_policy" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
   role       = aws_iam_role.cluster1.name
-}
-
-############################
-# DEFAULT VPC
-############################
-
-data "aws_vpc" "default" {
-  default = true
-}
-
-data "aws_subnets" "default" {
-  filter {
-    name   = "vpc-id"
-    values = [data.aws_vpc.default.id]
-  }
 }
 
 ############################
@@ -68,6 +87,8 @@ resource "aws_eks_cluster" "cluster1" {
     endpoint_public_access  = true
     endpoint_private_access = true
   }
+
+  tags = local.common_tags
 
   depends_on = [
     aws_iam_role_policy_attachment.cluster_policy
@@ -92,6 +113,8 @@ resource "aws_iam_role" "worker_nodes" {
       }
     }]
   })
+
+  tags = local.common_tags
 }
 
 ############################
@@ -126,15 +149,24 @@ data "aws_ssm_parameter" "ubuntu_eks_ami" {
 ############################
 
 resource "aws_launch_template" "ubuntu_nodes" {
-
   name_prefix   = "eks-ubuntu-"
   image_id      = data.aws_ssm_parameter.ubuntu_eks_ami.value
   instance_type = "c7i-flex.large"
 
   user_data = base64encode(<<-EOF
     #!/bin/bash
-    set -ex
-    /etc/eks/bootstrap.sh ${aws_eks_cluster.cluster1.name}
+    set -euxo pipefail
+
+    exec > >(tee /var/log/eks-bootstrap.log) 2>&1
+
+    echo "Starting EKS Ubuntu worker bootstrap"
+
+    /etc/eks/bootstrap.sh '${aws_eks_cluster.cluster1.name}' \
+      --b64-cluster-ca '${aws_eks_cluster.cluster1.certificate_authority[0].data}' \
+      --apiserver-endpoint '${aws_eks_cluster.cluster1.endpoint}' \
+      --dns-cluster-ip '${cidrhost(aws_eks_cluster.cluster1.kubernetes_network_config[0].service_ipv4_cidr, 10)}'
+
+    echo "EKS bootstrap completed"
   EOF
   )
 
@@ -157,10 +189,18 @@ resource "aws_launch_template" "ubuntu_nodes" {
   tag_specifications {
     resource_type = "instance"
 
-    tags = {
+    tags = merge(local.common_tags, {
       Name = "eks-ubuntu-worker"
-    }
+    })
   }
+
+  tag_specifications {
+    resource_type = "volume"
+
+    tags = local.common_tags
+  }
+
+  tags = local.common_tags
 }
 
 ############################
@@ -168,7 +208,6 @@ resource "aws_launch_template" "ubuntu_nodes" {
 ############################
 
 resource "aws_eks_node_group" "worker_nodes" {
-
   cluster_name    = aws_eks_cluster.cluster1.name
   node_group_name = "worker-nodes-ubuntu"
   node_role_arn   = aws_iam_role.worker_nodes.arn
@@ -190,25 +229,42 @@ resource "aws_eks_node_group" "worker_nodes" {
     max_unavailable = 1
   }
 
+  tags = local.common_tags
+
   depends_on = [
     aws_iam_role_policy_attachment.worker_policy,
     aws_iam_role_policy_attachment.cni_policy,
     aws_iam_role_policy_attachment.ecr_policy
   ]
+
+  timeouts {
+    create = "60m"
+    update = "60m"
+    delete = "60m"
+  }
 }
 
 ############################
-# OUTPUTS
+# EKS OUTPUTS
 ############################
 
 output "cluster_name" {
   value = aws_eks_cluster.cluster1.name
 }
 
+output "cluster_endpoint" {
+  value = aws_eks_cluster.cluster1.endpoint
+}
+
 output "worker_node_group" {
   value = aws_eks_node_group.worker_nodes.node_group_name
+}
+
+output "worker_ami_id" {
+  value = data.aws_ssm_parameter.ubuntu_eks_ami.value
 }
 
 output "update_kubeconfig" {
   value = "aws eks update-kubeconfig --region ap-northeast-1 --name ${aws_eks_cluster.cluster1.name}"
 }
+
